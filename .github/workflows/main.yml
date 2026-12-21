@@ -6,13 +6,34 @@ on:
   pull_request:
     branches: [ main, master ]
   workflow_dispatch:
+    inputs:
+      app_name:
+        description: 'App display name (window title & Android label)'
+        required: true
+        default: 'OMNIUM Text Editor'
+      binary_name:
+        description: 'Windows .exe name (no spaces)'
+        required: true
+        default: 'axmolotl'
+      package_id:
+        description: 'Android package / applicationId'
+        required: true
+        default: 'com.lion.omnium'
+      version_name:
+        description: 'Version name (e.g. 1.0.0)'
+        required: true
+        default: '1.0.0'
+      version_code:
+        description: 'Android version code (integer)'
+        required: true
+        default: '1'
 
 env:
-  APP_NAME: OMNIUM Text Editor
-  BINARY_NAME: axmolotl
-  PACKAGE_ID: com.lion.omnium
-  VERSION_NAME: 1.0.0
-  VERSION_CODE: 1
+  APP_NAME: ${{ inputs.app_name || 'OMNIUM Text Editor' }}
+  BINARY_NAME: ${{ inputs.binary_name || 'axmolotl' }}
+  PACKAGE_ID: ${{ inputs.package_id || 'com.lion.omnium' }}
+  VERSION_NAME: ${{ inputs.version_name || '1.0.0' }}
+  VERSION_CODE: ${{ inputs.version_code || '1' }}
   AXMOL_BRANCH: release/2.x
 
 jobs:
@@ -69,7 +90,11 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: ${{ env.BINARY_NAME }}-windows-v${{ env.VERSION_NAME }}
-          path: build/bin/Release/
+          path: |
+            build/bin/**/Release/
+            build/bin/**/*.exe
+            build/bin/**/*.dll
+          if-no-files-found: warn
 
   build-android:
     runs-on: ubuntu-latest
@@ -153,13 +178,13 @@ jobs:
           cd ../axmol
           ./setup.ps1
 
-      - name: Build Android APK (arm64)
+      - name: Build Android APK (arm64 Debug)
         shell: bash
         run: |
           export AX_ROOT="$(realpath ../axmol)"
           export PATH="$AX_ROOT/tools/cmdline:$PATH"
           set -o pipefail
-          axmol build -p android -a arm64 -xb "--no-daemon --max-workers=2" 2>&1 | tee android_build.log || {
+          axmol build -p android -a arm64 -c Debug -xb "--no-daemon --max-workers=2" 2>&1 | tee android_build.log || {
             echo "================ LAST 40 LINES ================"
             tail -n 40 android_build.log
             echo "================ GREP ERRORS =================="
@@ -172,4 +197,4 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: ${{ env.BINARY_NAME }}-android-v${{ env.VERSION_NAME }}
-          path: proj.android/app/build/outputs/apk/**/*.apk
+          path: proj.android/app/build/outputs/apk/debug/*.apk
