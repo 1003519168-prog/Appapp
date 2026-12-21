@@ -1,297 +1,282 @@
-/****************************************************************************
- Copyright (c) 2017-2018 Xiamen Yaji Software Co., Ltd.
- Copyright (c) 2019-present Axmol Engine contributors (see AUTHORS.md).
+#include "axmol.h"
+#include "ui/CocosGUI.h"
+#include <algorithm>
+#include <string>
 
- https://axmol.dev/
+USING_NS_AX;
+using namespace ax::ui;
 
- Permission is hereby granted, free of charge, to any person obtaining a copy
- of this software and associated documentation files (the "Software"), to deal
- in the Software without restriction, including without limitation the rights
- to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
- copies of the Software, and to permit persons to whom the Software is
- furnished to do so, subject to the following conditions:
-
- The above copyright notice and this permission notice shall be included in
- all copies or substantial portions of the Software.
-
- THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
- IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
- FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
- AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
- LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
- OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
- THE SOFTWARE.
- ****************************************************************************/
-
-#include "MainScene.h"
-
-using namespace ax;
-
-static int s_sceneID = 1000;
-
-// Print useful error message instead of segfaulting when files are not there.
-static void problemLoading(const char* filename)
+class OmniumEditorScene : public Scene
 {
-    printf("Error while loading: %s\n", filename);
-    printf(
-        "Depending on how you compiled you might have to add 'Content/' in front of filenames in "
-        "MainScene.cpp\n");
-}
+public:
+    CREATE_FUNC(OmniumEditorScene);
 
-// on "init" you need to initialize your instance
-bool MainScene::init()
-{
-    //////////////////////////////
-    // 1. super init first
-    if (!Scene::init())
+    bool init() override
     {
-        return false;
+        if (!Scene::init())
+            return false;
+
+        auto visibleSize = _director->getVisibleSize();
+        auto origin      = _director->getVisibleOrigin();
+
+        auto bg = LayerColor::create(Color4B(24, 24, 30, 255), visibleSize.width, visibleSize.height);
+        bg->setPosition(origin);
+        this->addChild(bg);
+
+        buildToolbar(visibleSize.width, visibleSize.height, origin);
+        buildEditorArea(visibleSize.width, visibleSize.height, origin);
+        buildStatusBar(visibleSize.width, origin);
+
+        setStatus("OMNIUM Ready | Dir: " + FileUtils::getInstance()->getWritablePath(), Color3B(160, 220, 160));
+        updateMetrics();
+
+        return true;
     }
 
-    auto visibleSize = _director->getVisibleSize();
-    auto origin      = _director->getVisibleOrigin();
-    auto safeArea    = _director->getSafeAreaRect();
-    auto safeOrigin  = safeArea.origin;
-
-    /////////////////////////////
-    // 2. add a menu item with "X" image, which is clicked to quit the program
-    //    you may modify it.
-
-    // add a "close" icon to exit the progress. it's an autorelease object
-    auto closeItem = MenuItemImage::create("CloseNormal.png", "CloseSelected.png",
-                                           AX_CALLBACK_1(MainScene::menuCloseCallback, this));
-
-    if (closeItem == nullptr || closeItem->getContentSize().width <= 0 || closeItem->getContentSize().height <= 0)
+private:
+    void buildToolbar(float width, float height, const Vec2& origin)
     {
-        problemLoading("'CloseNormal.png' and 'CloseSelected.png'");
+        float barH = 56.0f;
+        float barY = origin.y + height - barH;
+
+        auto bar = LayerColor::create(Color4B(34, 34, 44, 255), width, barH);
+        bar->setPosition(Vec2(origin.x, barY));
+        this->addChild(bar, 1);
+
+        auto title = Label::createWithSystemFont("OMNIUM", "Arial", 22);
+        title->setColor(Color3B(100, 180, 255));
+        title->setAnchorPoint(Vec2(0, 0.5f));
+        title->setPosition(Vec2(origin.x + 16, barY + barH * 0.5f));
+        this->addChild(title, 2);
+
+        auto makeBtn = [&](const std::string& label, float x, float w, const std::function<void()>& cb, Color4B bgCol = Color4B(55, 55, 72, 255)) {
+            auto btn = Button::create();
+            btn->setTitleText(label);
+            btn->setTitleFontSize(14);
+            btn->setTitleColor(Color3B::WHITE);
+            btn->ignoreContentAdaptWithSize(false);
+            btn->setContentSize(Size(w, 34));
+            btn->setPosition(Vec2(origin.x + x, barY + barH * 0.5f));
+
+            auto btnBg = LayerColor::create(bgCol, w, 34);
+            btn->addChild(btnBg, -1);
+
+            btn->addClickEventListener([cb](Object*) { cb(); });
+            this->addChild(btn, 2);
+        };
+
+        makeBtn("New",    160, 56, [this]() { onNewFile(); });
+        makeBtn("Open",   224, 62, [this]() { onOpenFile(); });
+        makeBtn("Save",   294, 62, [this]() { onSaveFile(); }, Color4B(46, 125, 90, 255));
+        makeBtn("Export", 364, 72, [this]() { onExportCustom(); }, Color4B(60, 100, 175, 255));
+        makeBtn("Clear",  444, 62, [this]() { onClearText(); }, Color4B(140, 55, 55, 255));
+
+        auto nameLabel = Label::createWithSystemFont("File:", "Arial", 13);
+        nameLabel->setColor(Color3B(180, 180, 195));
+        nameLabel->setPosition(Vec2(origin.x + width - 295, barY + barH * 0.5f));
+        this->addChild(nameLabel, 2);
+
+        _filenameField = TextField::create("untitled", "Arial", 14);
+        _filenameField->setString(_currentFilename);
+        _filenameField->setTextColor(Color4B::WHITE);
+        _filenameField->setPlaceHolderColor(Color4B(120, 120, 140, 255));
+        _filenameField->setAnchorPoint(Vec2(0, 0.5f));
+        _filenameField->setPosition(Vec2(origin.x + width - 270, barY + barH * 0.5f));
+        this->addChild(_filenameField, 2);
+
+        auto extLabel = Label::createWithSystemFont("Ext:", "Arial", 13);
+        extLabel->setColor(Color3B(180, 180, 195));
+        extLabel->setPosition(Vec2(origin.x + width - 115, barY + barH * 0.5f));
+        this->addChild(extLabel, 2);
+
+        _extensionField = TextField::create(".omni", "Arial", 14);
+        _extensionField->setString(_currentExtension);
+        _extensionField->setTextColor(Color4B(120, 220, 255, 255));
+        _extensionField->setPlaceHolderColor(Color4B(120, 120, 140, 255));
+        _extensionField->setAnchorPoint(Vec2(0, 0.5f));
+        _extensionField->setPosition(Vec2(origin.x + width - 92, barY + barH * 0.5f));
+        this->addChild(_extensionField, 2);
     }
-    else
+
+    void buildEditorArea(float width, float height, const Vec2& origin)
     {
-        float x = safeOrigin.x + safeArea.size.width - closeItem->getContentSize().width / 2;
-        float y = safeOrigin.y + closeItem->getContentSize().height / 2;
-        closeItem->setPosition(Vec2(x, y));
+        float topPad = 64.0f;
+        float botPad = 38.0f;
+        float edW    = width - 24.0f;
+        float edH    = height - topPad - botPad;
+
+        auto edBg = LayerColor::create(Color4B(18, 18, 22, 255), edW, edH);
+        edBg->setPosition(Vec2(origin.x + 12, origin.y + botPad));
+        this->addChild(edBg, 1);
+
+        _editorField = TextField::create("Start typing your document, code, or custom format here...", "Arial", 18);
+        _editorField->ignoreContentAdaptWithSize(false);
+        _editorField->setContentSize(Size(edW - 24, edH - 24));
+        _editorField->setTextHorizontalAlignment(TextHAlignment::LEFT);
+        _editorField->setTextVerticalAlignment(TextVAlignment::TOP);
+        _editorField->setTextColor(Color4B(235, 235, 245, 255));
+        _editorField->setPlaceHolderColor(Color4B(95, 95, 115, 255));
+        _editorField->setCursorEnabled(true);
+        _editorField->setAnchorPoint(Vec2(0, 1));
+        _editorField->setPosition(Vec2(origin.x + 24, origin.y + botPad + edH - 12));
+
+        _editorField->addEventListener([this](Object*, TextField::EventType event) {
+            if (event == TextField::EventType::INSERT_TEXT || event == TextField::EventType::DELETE_BACKWARD)
+                updateMetrics();
+        });
+
+        this->addChild(_editorField, 2);
     }
 
-    // create menu, it's an autorelease object
-    auto menu = Menu::create(closeItem, NULL);
-    menu->setPosition(Vec2::ZERO);
-    this->addChild(menu, 1);
-
-    /////////////////////////////
-    // 3. add your codes below...
-
-    // Some templates (uncomment what you  need)
-    _touchListener                 = EventListenerTouchAllAtOnce::create();
-    _touchListener->onTouchesBegan = AX_CALLBACK_2(MainScene::onTouchesBegan, this);
-    _touchListener->onTouchesMoved = AX_CALLBACK_2(MainScene::onTouchesMoved, this);
-    _touchListener->onTouchesEnded = AX_CALLBACK_2(MainScene::onTouchesEnded, this);
-    _eventDispatcher->addEventListenerWithSceneGraphPriority(_touchListener, this);
-
-    //_mouseListener                = EventListenerMouse::create();
-    //_mouseListener->onMouseMove   = AX_CALLBACK_1(MainScene::onMouseMove, this);
-    //_mouseListener->onMouseUp     = AX_CALLBACK_1(MainScene::onMouseUp, this);
-    //_mouseListener->onMouseDown   = AX_CALLBACK_1(MainScene::onMouseDown, this);
-    //_mouseListener->onMouseScroll = AX_CALLBACK_1(MainScene::onMouseScroll, this);
-    //_eventDispatcher->addEventListenerWithSceneGraphPriority(_mouseListener, this);
-
-    _keyboardListener                = EventListenerKeyboard::create();
-    _keyboardListener->onKeyPressed  = AX_CALLBACK_2(MainScene::onKeyPressed, this);
-    _keyboardListener->onKeyReleased = AX_CALLBACK_2(MainScene::onKeyReleased, this);
-    _eventDispatcher->addEventListenerWithFixedPriority(_keyboardListener, 11);
-
-    // add a label shows "Hello World"
-    // create and initialize a label
-
-    auto label = Label::createWithTTF("Hello World", "fonts/Marker Felt.ttf", 24);
-    if (label == nullptr)
+    void buildStatusBar(float width, const Vec2& origin)
     {
-        problemLoading("'fonts/Marker Felt.ttf'");
+        float barH = 30.0f;
+        auto bar   = LayerColor::create(Color4B(34, 34, 44, 255), width, barH);
+        bar->setPosition(Vec2(origin.x, origin.y));
+        this->addChild(bar, 1);
+
+        _statusLabel = Label::createWithSystemFont("Ready", "Arial", 12);
+        _statusLabel->setAnchorPoint(Vec2(0, 0.5f));
+        _statusLabel->setPosition(Vec2(origin.x + 14, origin.y + barH * 0.5f));
+        this->addChild(_statusLabel, 2);
+
+        _metricsLabel = Label::createWithSystemFont("0 chars | 1 line", "Arial", 12);
+        _metricsLabel->setColor(Color3B(180, 180, 200));
+        _metricsLabel->setAnchorPoint(Vec2(1, 0.5f));
+        _metricsLabel->setPosition(Vec2(origin.x + width - 14, origin.y + barH * 0.5f));
+        this->addChild(_metricsLabel, 2);
     }
-    else
+
+    std::string getFullPath(const std::string& filename) const
     {
-        // position the label on the center of the screen
-        label->setPosition(
-            Vec2(origin.x + visibleSize.width / 2, origin.y + visibleSize.height - label->getContentSize().height));
+        std::string ext = _extensionField ? std::string(_extensionField->getString()) : _currentExtension;
+        if (!ext.empty() && ext[0] != '.') ext = "." + ext;
+        if (ext.empty()) ext = ".txt";
 
-        // add the label as a child to this layer
-        this->addChild(label, 1);
+        std::string base = filename.empty() ? "untitled" : filename;
+        return FileUtils::getInstance()->getWritablePath() + base + ext;
     }
-    // add "HelloWorld" splash screen"
-    auto sprite = Sprite::create("HelloWorld.png"sv);
-    if (sprite == nullptr)
+
+    void onNewFile()
     {
-        problemLoading("'HelloWorld.png'");
+        _editorField->setString("");
+        _currentFilename = "untitled";
+        _filenameField->setString(_currentFilename);
+        updateMetrics();
+        setStatus("Created new buffer.", Color3B(160, 200, 255));
     }
-    else
+
+    void onClearText()
     {
-        // position the sprite on the center of the screen
-        sprite->setPosition(Vec2(visibleSize.width / 2 + origin.x, visibleSize.height / 2 + origin.y));
-
-        // add the sprite as a child to this layer
-        this->addChild(sprite, 0);
-        auto drawNode = DrawNode::create();
-        drawNode->setPosition(Vec2(0, 0));
-        addChild(drawNode);
-
-        drawNode->drawRect(safeArea.origin + Vec2(1, 1), safeArea.origin + safeArea.size, Color4F::BLUE);
+        _editorField->setString("");
+        updateMetrics();
+        setStatus("Editor cleared.", Color3B(255, 200, 120));
     }
 
-    // scheduleUpdate() is required to ensure update(float) is called on every loop
-    scheduleUpdate();
-
-    return true;
-}
-
-void MainScene::onTouchesBegan(const std::vector<ax::Touch*>& touches, ax::Event* event)
-{
-    for (auto&& t : touches)
+    void onSaveFile()
     {
-        // AXLOGD("onTouchesBegan detected, X:{}  Y:{}", t->getLocation().x, t->getLocation().y);
+        std::string path = getFullPath(std::string(_filenameField->getString()));
+        if (FileUtils::getInstance()->writeStringToFile(std::string(_editorField->getString()), path))
+            setStatus("Saved: " + path, Color3B(120, 240, 140));
+        else
+            setStatus("Save FAILED: " + path, Color3B(255, 110, 110));
     }
-}
 
-void MainScene::onTouchesMoved(const std::vector<ax::Touch*>& touches, ax::Event* event)
-{
-    for (auto&& t : touches)
+    void onOpenFile()
     {
-        // AXLOGD("onTouchesMoved detected, X:{}  Y:{}", t->getLocation().x, t->getLocation().y);
+        std::string path = getFullPath(std::string(_filenameField->getString()));
+        if (!FileUtils::getInstance()->isFileExist(path))
+        {
+            setStatus("File not found: " + path, Color3B(255, 160, 100));
+            return;
+        }
+        _editorField->setString(FileUtils::getInstance()->getStringFromFile(path));
+        updateMetrics();
+        setStatus("Opened: " + path, Color3B(140, 220, 255));
     }
-}
 
-void MainScene::onTouchesEnded(const std::vector<ax::Touch*>& touches, ax::Event* event)
-{
-    for (auto&& t : touches)
+    void onExportCustom()
     {
-        // AXLOGD("onTouchesEnded detected, X:{}  Y:{}", t->getLocation().x, t->getLocation().y);
+        std::string name = std::string(_filenameField->getString());
+        std::string ext  = std::string(_extensionField->getString());
+        if (!ext.empty() && ext[0] != '.') ext = "." + ext;
+
+        std::string path = FileUtils::getInstance()->getWritablePath() + (name.empty() ? "export" : name) + ext;
+        std::string data = std::string(_editorField->getString());
+        if (ext == ".omni")
+            data = "[OMNIUM_FORMAT_V1]\n" + data;
+
+        if (FileUtils::getInstance()->writeStringToFile(data, path))
+            setStatus("Exported (" + ext + "): " + path, Color3B(120, 240, 200));
+        else
+            setStatus("Export FAILED: " + path, Color3B(255, 110, 110));
     }
-}
 
-bool MainScene::onMouseDown(Event* event)
-{
-    EventMouse* e = static_cast<EventMouse*>(event);
-    // AXLOGD("onMouseDown detected, button: {}", static_cast<int>(e->getMouseButton()));
-    return true;
-}
-
-bool MainScene::onMouseUp(Event* event)
-{
-    EventMouse* e = static_cast<EventMouse*>(event);
-    AXLOGD("onMouseUp detected, button: {}", static_cast<int>(e->getMouseButton()));
-    return true;
-}
-
-bool MainScene::onMouseMove(Event* event)
-{
-    EventMouse* e = static_cast<EventMouse*>(event);
-    // AXLOGD("onMouseMove detected, X:{}  Y:{}", e->getLocation().x, e->getLocation().y);
-    return true;
-}
-
-bool MainScene::onMouseScroll(Event* event)
-{
-    EventMouse* e = static_cast<EventMouse*>(event);
-    // AXLOGD("onMouseScroll detected, X:{}  Y:{}", e->getScrollX(), e->getScrollY());
-    return true;
-}
-
-void MainScene::onKeyPressed(EventKeyboard::KeyCode code, Event* event)
-{
-    AXLOGD("Scene: #{} onKeyPressed, keycode: {}", _sceneID, static_cast<int>(code));
-}
-
-void MainScene::onKeyReleased(EventKeyboard::KeyCode code, Event* event)
-{
-    AXLOGD("onKeyReleased, keycode: {}", static_cast<int>(code));
-}
-
-void MainScene::update(float delta)
-{
-    switch (_gameState)
+    void setStatus(const std::string& message, const Color3B& color = Color3B::WHITE)
     {
-    case GameState::init:
+        if (_statusLabel)
+        {
+            _statusLabel->setString(message);
+            _statusLabel->setColor(color);
+        }
+    }
+
+    void updateMetrics()
     {
-        _gameState = GameState::update;
-        break;
+        if (!_editorField || !_metricsLabel) return;
+        std::string text = std::string(_editorField->getString());
+        size_t lines     = 1 + std::count(text.begin(), text.end(), '\n');
+        _metricsLabel->setString(std::to_string(text.size()) + " chars | " + std::to_string(lines) + " line" + (lines == 1 ? "" : "s"));
     }
 
-    case GameState::update:
+    TextField* _editorField    = nullptr;
+    TextField* _filenameField  = nullptr;
+    TextField* _extensionField = nullptr;
+    Label*     _statusLabel    = nullptr;
+    Label*     _metricsLabel   = nullptr;
+
+    std::string _currentFilename  = "untitled";
+    std::string _currentExtension = ".omni";
+};
+
+class AppDelegate : private Application
+{
+public:
+    void initGfxContextAttrs() override
     {
-        /////////////////////////////
-        // Add your codes below...like....
-        //
-        // UpdateJoyStick();
-        // UpdatePlayer();
-        // UpdatePhysics();
-        // ...
-        break;
+        GfxContextAttrs gfxContextAttrs = {8, 8, 8, 8, 24, 8, 0};
+        RenderView::setGfxContextAttrs(gfxContextAttrs);
     }
 
-    case GameState::pause:
+    bool applicationDidFinishLaunching() override
     {
-        /////////////////////////////
-        // Add your codes below...like....
-        //
-        // anyPauseStuff()
+        auto director   = Director::getInstance();
+        auto renderView = director->getRenderView();
+        if (!renderView)
+        {
+#if (AX_TARGET_PLATFORM == AX_PLATFORM_WIN32) || (AX_TARGET_PLATFORM == AX_PLATFORM_MAC) || (AX_TARGET_PLATFORM == AX_PLATFORM_LINUX)
+            renderView = RenderViewImpl::createWithRect("OMNIUM Text Editor", Rect(0, 0, 1280, 720));
+#else
+            renderView = RenderViewImpl::create("OMNIUM Text Editor");
+#endif
+            director->setRenderView(renderView);
+        }
 
-        break;
+        director->setAnimationInterval(1.0f / 60);
+        renderView->setDesignResolutionSize(1280, 720, ResolutionPolicy::SHOW_ALL);
+
+        director->runWithScene(OmniumEditorScene::create());
+        return true;
     }
 
-    case GameState::menu1:
-    {  /////////////////////////////
-        // Add your codes below...like....
-        //
-        // UpdateMenu1();
-        break;
-    }
+    void applicationDidEnterBackground() override { Director::getInstance()->stopAnimation(); }
+    void applicationWillEnterForeground() override { Director::getInstance()->startAnimation(); }
+};
 
-    case GameState::menu2:
-    {  /////////////////////////////
-        // Add your codes below...like....
-        //
-        // UpdateMenu2();
-        break;
-    }
-
-    case GameState::end:
-    {  /////////////////////////////
-        // Add your codes below...like....
-        //
-        // CleanUpMyCrap();
-        menuCloseCallback(this);
-        break;
-    }
-
-    }  // switch
-}
-
-void MainScene::menuCloseCallback(ax::Object* sender)
+#if (AX_TARGET_PLATFORM == AX_PLATFORM_WIN32)
+int WINAPI _tWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPTSTR lpCmdLine, int nCmdShow)
 {
-    // Close the axmol game scene and quit the application
-    _director->end();
-
-    /*To navigate back to native iOS screen(if present) without quitting the application  ,do not use
-     * _director->end() as given above,instead trigger a custom event created in RootViewController.mm
-     * as below*/
-
-    // EventCustom customEndEvent("game_scene_close_event");
-    //_eventDispatcher->dispatchEvent(&customEndEvent);
+    AppDelegate app;
+    return Application::getInstance()->run();
 }
-
-MainScene::MainScene()
-{
-    _sceneID = ++s_sceneID;
-    AXLOGD("Scene: ctor: #{}", _sceneID);
-}
-
-MainScene::~MainScene()
-{
-    AXLOGD("~Scene: dtor: #{}", _sceneID);
-
-    if (_touchListener)
-        _eventDispatcher->removeEventListener(_touchListener);
-    if (_keyboardListener)
-        _eventDispatcher->removeEventListener(_keyboardListener);
-    if (_mouseListener)
-        _eventDispatcher->removeEventListener(_mouseListener);
-    _sceneID = -1;
-}
+#endif
