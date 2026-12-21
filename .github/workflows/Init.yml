@@ -1,0 +1,64 @@
+name: Init Axmol Project (Manual Trigger)
+
+on:
+  workflow_dispatch: # ONLY runs when manually triggered in the Actions tab
+    inputs:
+      app_name:
+        description: 'Project / App Name (no spaces)'
+        required: true
+        default: 'Axmolotl'
+      package_id:
+        description: 'Android Package ID'
+        required: true
+        default: 'com.yourname.axmolotl'
+      axmol_branch:
+        description: 'Axmol Branch or Tag'
+        required: true
+        default: 'release/2.x'
+
+permissions:
+  contents: write # Allows the workflow to commit & push the generated files
+
+jobs:
+  init-project:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repo
+        uses: actions/checkout@v4
+
+      - name: Check if project already exists
+        shell: bash
+        run: |
+          if [ -f "CMakeLists.txt" ]; then
+            echo "ERROR: CMakeLists.txt already exists! Delete it first if you want to re-initialize."
+            exit 1
+          fi
+
+      - name: Clone & Setup Axmol Engine
+        shell: bash
+        run: |
+          git clone --depth 1 -b "${{ inputs.axmol_branch }}" https://github.com/axmolengine/axmol.git ../axmol
+          cd ../axmol
+          ./setup.ps1
+
+      - name: Generate Axmol C++ Project
+        shell: bash
+        run: |
+          export AX_ROOT="$(realpath ../axmol)"
+          export PATH="$AX_ROOT/tools/cmdline:$PATH"
+
+          # Generate into a temporary directory
+          axmol new -p "${{ inputs.package_id }}" -d /tmp/axmol_gen -l cpp "${{ inputs.app_name }}"
+
+          # Move generated files into the repo root (without overwriting .git or .github)
+          cp -rn /tmp/axmol_gen/"${{ inputs.app_name }}"/* .
+          cp -rn /tmp/axmol_gen/"${{ inputs.app_name }}"/.[^.]* . 2>/dev/null || true
+
+      - name: Commit and Push Generated Project
+        shell: bash
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add .
+          git commit -m "Initialize Axmol C++ project (${{ inputs.app_name }})"
+          git push
