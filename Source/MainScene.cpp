@@ -6,10 +6,10 @@
 USING_NS_AX;
 using namespace ax::ui;
 
-class OmniumEditorScene : public Scene
+class MainScene : public Scene
 {
 public:
-    CREATE_FUNC(OmniumEditorScene);
+    CREATE_FUNC(MainScene);
 
     bool init() override
     {
@@ -265,7 +265,7 @@ public:
         director->setAnimationInterval(1.0f / 60);
         renderView->setDesignResolutionSize(1280, 720, ResolutionPolicy::SHOW_ALL);
 
-        director->runWithScene(OmniumEditorScene::create());
+        director->runWithScene(MainScene::create());
         return true;
     }
 
