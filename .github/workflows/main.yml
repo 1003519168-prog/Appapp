@@ -78,7 +78,7 @@ jobs:
           path: build/bin/Release/
 
   # ==========================================
-  # ANDROID — Rewritten
+  # ANDROID — Lean & OOM-safe
   # ==========================================
   build-android:
     runs-on: ubuntu-latest
@@ -86,11 +86,23 @@ jobs:
       - name: Checkout ${{ env.BINARY_NAME }}
         uses: actions/checkout@v4
 
-      - name: Patch Android Metadata
+      - name: Patch Android Metadata & Disable Unused Extensions
         shell: bash
         run: |
           if [ -f "CMakeLists.txt" ]; then
             sed -i "s/set(APP_NAME .*)/set(APP_NAME ${BINARY_NAME})/g" CMakeLists.txt
+            # Prepend CMake flags to skip heavy unused extensions on Android
+            cat << 'EOF' > /tmp/cmake_header.txt
+          set(AX_ENABLE_EXT_SPINE OFF CACHE BOOL "" FORCE)
+          set(AX_ENABLE_EXT_FAIRYGUI OFF CACHE BOOL "" FORCE)
+          set(AX_ENABLE_EXT_DRAGONBONES OFF CACHE BOOL "" FORCE)
+          set(AX_ENABLE_EXT_COCOSTUDIO OFF CACHE BOOL "" FORCE)
+          set(AX_ENABLE_EXT_PARTICLE3D OFF CACHE BOOL "" FORCE)
+          set(AX_ENABLE_EXT_PHYSICS_NODE OFF CACHE BOOL "" FORCE)
+          set(AX_ENABLE_EXT_IMGUI OFF CACHE BOOL "" FORCE)
+          set(AX_ENABLE_EXT_LIVE2D OFF CACHE BOOL "" FORCE)
+          EOF
+            cat /tmp/cmake_header.txt CMakeLists.txt > /tmp/CMakeLists.new && mv /tmp/CMakeLists.new CMakeLists.txt
           fi
           if [ -f "proj.android/app/res/values/strings.xml" ]; then
             sed -i "s|<string name=\"app_name\">.*</string>|<string name=\"app_name\">${APP_NAME}</string>|g" proj.android/app/res/values/strings.xml
@@ -154,9 +166,11 @@ jobs:
           export AX_ROOT="$(realpath ../axmol)"
           export PATH="$AX_ROOT/tools/cmdline:$PATH"
           set -o pipefail
-          axmol build -p android -a arm64 -xb "--no-daemon" 2>&1 | tee android_build.log || {
-            echo "================ ANDROID ERRORS ================"
-            grep -E "Source/.*: error:|fatal error:" android_build.log || grep -m 15 "error:" android_build.log
+          axmol build -p android -a arm64 -xb "--no-daemon --max-workers=2" 2>&1 | tee android_build.log || {
+            echo "================ LAST 40 LINES ================"
+            tail -n 40 android_build.log
+            echo "================ GREP ERRORS =================="
+            grep -iE "error:|fatal error:|killed|out of memory|undefined symbol" android_build.log | tail -n 20 || true
             echo "================================================"
             exit 1
           }
